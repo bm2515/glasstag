@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Glasstag (class prototype)",
-  "version": "0.1.0",
-  "description": "Shows whether two prices are truly for the same deal, and whether the price you see is just for you.",
+  "name": "Glasstag",
+  "version": "0.2.0",
+  "description": "Same-deal price comparison across stores, with a checkpoint on every action the shopping agent takes.",
   "permissions": [
     "storage"
   ],
@@ -12,13 +12,9 @@
     "*://*.walmart.com/*",
     "*://*.target.com/*",
     "*://*.newegg.com/*",
-    "*://*.bhphotovideo.com/*"
+    "*://*.bhphotovideo.com/*",
+    "https://catalog.shopify.com/*"
   ],
-  "background": {
-    "scripts": [
-      "background.js"
-    ]
-  },
   "action": {
     "default_title": "Open Glasstag",
     "default_icon": {
@@ -50,27 +46,5 @@
     "32": "icons/32.png",
     "48": "icons/48.png",
     "128": "icons/128.png"
-  },
-  "sidebar_action": {
-    "default_title": "Glasstag",
-    "default_panel": "sidepanel.html",
-    "default_icon": {
-      "16": "icons/16.png",
-      "32": "icons/32.png",
-      "48": "icons/48.png",
-      "128": "icons/128.png"
-    },
-    "open_at_install": true
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "glasstag-prototype@example.com",
-      "strict_min_version": "121.0",
-      "data_collection_permissions": {
-        "required": [
-          "none"
-        ]
-      }
-    }
   }
 }

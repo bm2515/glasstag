@@ -7,7 +7,8 @@ const money = n => n == null ? '—' : '$' + Number(n).toFixed(2);
 const storeName = id => (E.STORES.find(s => s.id === id) || {}).name || id;
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const COLS = ['date', 'store', 'product', 'key', 'price_seen', 'clean_price', 'gap_pct', 'method', 'device'];
-const csvCell = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+// A leading ' stops spreadsheets from running a cell that starts with = + - or @ as a formula.
+const csvCell = v => { const s = (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" : '') + v; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
 async function render(msg) {
   const { checks = [], listings = {}, imported = [] } = await api.storage.local.get(['checks', 'listings', 'imported']);
@@ -58,7 +59,7 @@ async function render(msg) {
     const { imported: cur = [], checks: mine = [] } = await api.storage.local.get(['imported', 'checks']);
     const keyOf = c => [c.t, c.store, c.product, c.yours, c.clean].join('|');
     const seen = new Set([...cur, ...mine].map(keyOf));
-    const fresh = add.filter(c => !seen.has(keyOf(c)));
+    const fresh = add.filter(c => !seen.has(keyOf(c)) && seen.add(keyOf(c)));
     await api.storage.local.set({ imported: [...cur, ...fresh] });
     render(`Imported ${fresh.length} new checks${add.length - fresh.length ? ` (${add.length - fresh.length} duplicates skipped)` : ''}.`);
   });
@@ -68,7 +69,7 @@ async function render(msg) {
     await api.storage.local.set({ listings }); render();
   }));
   document.getElementById('wipe').addEventListener('click', async e => {
-    if (e.target.dataset.sure) { await api.storage.local.set({ listings: {}, checks: [], imported: [] }); render('All Glasstag data on this computer was deleted.'); }
+    if (e.target.dataset.sure) { await api.storage.local.set({ listings: {}, checks: [], imported: [] }); await api.storage.local.remove('task'); render('All Glasstag data on this computer was deleted.'); }
     else { e.target.dataset.sure = '1'; e.target.textContent = 'Click again to delete everything'; }
   });
 }

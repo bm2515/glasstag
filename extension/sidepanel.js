@@ -1,23 +1,24 @@
 {
-const E = globalThis.GT_EXTRACT, C = globalThis.GT_CATALOG;
+const api = globalThis.browser || globalThis.chrome;
+const E = globalThis.GT_EXTRACT, C = globalThis.GT_CATALOG, CP = globalThis.GT_CHECKPOINT, GATE = globalThis.GT_GATE, SOURCES = globalThis.GT_LOOKUP.SOURCES;
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null ? '—' : '$' + Number(n).toFixed(2);
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
-const storeName = id => (E.STORES.find(s => s.id === id) || {}).name || id;
+const storeName = id => (SOURCES.find(s => s.id === id) || {}).name || id;
 const testTab = Number(new URLSearchParams(location.search).get('tab')) || null; // for automated tests
 
-const st = { tabId: null, url: '', listing: null, checks: {}, editing: false, busy: {}, live: {} };
+const st = { tabId: null, url: '', listing: null, checks: {}, editing: false, busy: {}, live: {}, notice: null };
 
 async function activeTab() {
-  if (testTab) return chrome.tabs.get(testTab);
-  const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (testTab) return api.tabs.get(testTab);
+  const [t] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   return t;
 }
-const getStore = async keys => chrome.storage.local.get(keys);
+const getStore = async keys => api.storage.local.get(keys);
 
 async function readTab(tab) {
-  try { return await chrome.tabs.sendMessage(tab.id, { type: 'get' }); }
+  try { return await api.tabs.sendMessage(tab.id, { type: 'get' }); }
   catch (e) { return { notReady: true }; }
 }
 
@@ -35,13 +36,13 @@ async function cleanFetch(url) {
 }
 
 async function recordCheck(listing, yours, clean, how) {
-  const { settings = {}, checks = [] } = await getStore(['settings', 'checks']);
+  const { checks = [] } = await getStore('checks');
   const r = C.read(listing);
   const rec = { t: Date.now(), store: listing.store, product: r.product ? r.product.name + (Object.keys(r.variant).length ? ' (' + Object.values(r.variant).join(', ') + ')' : '') : listing.title.slice(0, 80),
     key: r.gtin || r.model || '', url: listing.url, yours, clean, gapPct: +((yours - clean) / clean * 100).toFixed(2), how,
-    platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '', shared: !!settings.sharing };
+    platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '', shared: await GATE.allowed({ type: 'share-check', store: listing.store, storeName: listing.storeName }) };
   checks.push(rec);
-  await chrome.storage.local.set({ checks: checks.slice(-2000) });
+  await api.storage.local.set({ checks: checks.slice(-2000) });
   return rec;
 }
 
@@ -49,21 +50,33 @@ async function recordCheck(listing, yours, clean, how) {
 let saveQ = Promise.resolve();
 function saveFound(x) {
   saveQ = saveQ.then(async () => {
-    const { listings = {} } = await chrome.storage.local.get('listings');
+    const { listings = {} } = await api.storage.local.get('listings');
     const prev = listings[x.url] || {};
     const history = [...(prev.history || []), { t: x.seen, price: x.price, how: 'live' }].slice(-20);
     listings[x.url] = { ...prev, ...x, fix: prev.fix, history };
-    await chrome.storage.local.set({ listings });
+    await api.storage.local.set({ listings });
   }).catch(() => {});
   return saveQ;
 }
-async function runLookup(l) {
+const fresh = o => Date.now() - o.seen < 30 * 864e5;
+const cartAction = o => ({ type: 'add-to-cart', store: o.store, storeName: o.storeName, title: o.title, price: o.price, currency: o.currency || 'USD', url: o.url });
+const say = (what, v) => { st.notice = { ok: v.decision === 'allowed', text: `${what}: ${v.decision}. ${v.reason}` }; };
+
+/* ---------- the scripted agent: every step asks the checkpoint first ---------- */
+async function runAgent(l) {
   const lv = st.live[l.url] = { running: true, t: Date.now(), stores: {} };
-  soon();
-  try {
-    lv.query = await globalThis.GT_LOOKUP.lookAll(l, (sid, r) => { lv.stores[sid] = r; soon(); }, x => saveFound(x));
-  } catch (e) {}
-  await saveQ;
+  st.notice = null; soon();
+  const read = await GATE.request({ type: 'read-page', store: l.store, storeName: l.storeName });
+  if (read.decision === 'allowed') {
+    try {
+      lv.query = await globalThis.GT_LOOKUP.lookAll(l, (sid, r) => { lv.stores[sid] = r; soon(); }, x => saveFound(x), GATE.allowed);
+    } catch (e) {}
+    await saveQ;
+    const { listings = {}, task } = await getStore(['listings', 'task']);
+    const same = Object.values(listings).filter(o => o.url !== l.url && fresh(o) && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
+    const best = [l, ...same].sort((a, b) => a.price - b.price)[0];
+    say(`Agent asked to add the cheapest same deal (${money(best.price)} at ${best.storeName})`, await GATE.request(cartAction(best)));
+  } else { lv.refused = true; say('Agent asked to read this page', read); }
   lv.running = false; lv.t = Date.now(); soon();
 }
 const LIVE_MSG = {
@@ -72,28 +85,37 @@ const LIVE_MSG = {
   blocked: () => 'blocked by a robot check',
   unreadable: () => 'loads prices with scripts, can\'t read automatically',
   error: () => 'couldn\'t reach the store',
+  refused: () => 'refused by the checkpoint: not on the store list',
 };
 function liveView(l) {
   const lv = st.live[l.url];
-  if (!lv) return '';
-  const rows = E.STORES.filter(s => s.id !== l.store).map(s => {
+  const go = label => `<button class="btn" data-act="agent">${label}</button>`;
+  if (!lv) return `<section><h3>Shopping agent</h3>${go('Find me the best deal')}<p class="small" style="margin-top:6px">The agent searches the other stores and adds the cheapest same deal to the cart. Each step asks the checkpoint first.</p></section>`;
+  if (lv.refused) return `<section><h3>Shopping agent</h3>${go('Try again')}</section>`;
+  const rows = SOURCES.filter(s => s.id !== l.store).map(s => {
     const r = lv.stores[s.id] || { status: 'running' };
     const msg = r.status === 'running' ? '<span class="spin"></span> searching…' : esc(LIVE_MSG[r.status] ? LIVE_MSG[r.status](r) : r.status);
     const link = r.searchUrl && r.status !== 'running' && r.status !== 'ok' ? ` · <a href="${esc(r.searchUrl)}" target="_blank" rel="noopener">search ${esc(s.name)}</a>` : '';
     return `<div class="small"><strong style="color:var(--ink)">${esc(s.name)}</strong>: ${msg}${link}</div>`;
   }).join('');
-  return `<section><div class="grp" style="justify-content:space-between"><span>Live prices at other stores</span>${lv.running ? '' : '<button class="btn ghost sm" data-act="relook">Refresh</button>'}</div>
+  return `<section><div class="grp" style="justify-content:space-between"><span>Live prices at other stores</span>${lv.running ? '' : '<button class="btn ghost sm" data-act="agent">Run agent again</button>'}</div>
     <div style="display:grid;gap:3px">${rows}</div>
     <p class="small" style="margin-top:6px">${lv.running ? 'Searching each store now…' : 'Checked ' + ago(lv.t) + '.'} Prices are what each store shows you right now, before shipping and tax.</p></section>`;
 }
 
 /* ---------- rendering ---------- */
 async function render() {
-  if (st.editing) return;
+  if (st.editing || app.querySelector('form[data-form="task"]:focus-within')) return;
+  const ORIGINS = api.runtime.getManifest().host_permissions;
+  if (api.permissions && !(await api.permissions.contains({ origins: ORIGINS }).catch(() => true))) {
+    app.innerHTML = `<div class="card"><h2>One more step</h2><p>Firefox needs your OK before Glasstag can read store pages (Amazon, Best Buy, Walmart, Target, Newegg, B&amp;H).</p><button class="btn" data-act="grant">Allow access to store sites</button><p class="small" style="margin-top:6px">Afterward, reload any store tabs that were already open.</p></div>`;
+    return;
+  }
   const tab = await activeTab();
   st.tabId = tab && tab.id; st.url = (tab && tab.url) || '';
   const store = E.storeFor(st.url);
-  const { listings = {}, settings = {} } = await getStore(['listings', 'settings']);
+  const { listings = {}, settings = {}, task = null } = await getStore(['listings', 'settings', 'task']);
+  st.task = task;
   if (!store) return renderHome(listings, 'Open a product page at Amazon, Best Buy, Walmart, Target, Newegg or B&H.');
   const l = await readTab(tab);
   if (l && l.notReady) return renderHome(listings, `Glasstag can't read this ${esc(store.name)} tab yet.`, true);
@@ -107,14 +129,39 @@ async function render() {
 function renderHome(listings, msg, offerReload) {
   const focus = C.CATALOG.filter(p => p.focus);
   const recent = Object.values(listings).sort((a, b) => b.seen - a.seen).slice(0, 6);
-  app.innerHTML = `
+  app.innerHTML = `${taskCard()}
     <div class="card"><p>${msg}</p>${offerReload ? '<button class="btn sm" data-act="reload">Reload page</button>' : ''}</div>
     <section><h3>Try it with these</h3>
-      <p class="small">Open the same product at two stores. Glasstag remembers each listing you view and lines them up.</p>
+      <p class="small">Open a product page at one store, then let the agent check the others.</p>
       ${focus.map(p => `<div class="card" style="margin-top:8px"><strong>${esc(p.name)}</strong><div class="links" style="margin-top:6px">${E.STORES.map(s => `<a href="${esc(s.search(p.query))}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join('')}</div></div>`).join('')}
     </section>
     ${recent.length ? `<section><h3>Recently viewed listings</h3><div class="list">${recent.map(x => `<div class="row"><span class="s">${esc(x.storeName)}</span><span class="n">${money(x.price)}</span><div class="d">${esc(x.title.slice(0, 90))} · ${ago(x.seen)}</div><div class="a"><a class="btn ghost sm" href="${esc(x.url)}" target="_blank" rel="noopener">Open</a></div></div>`).join('')}</div></section>` : ''}
     <p class="small">Prototype for a class project. Glasstag reads only the store pages you open, and keeps everything on this computer.</p>`;
+}
+
+/* ---------- checkpoint card: rules, budget, cart, kill switch ---------- */
+function taskCard() {
+  const t = st.task, now = Date.now();
+  const note = st.notice ? `<p class="verdict ${st.notice.ok ? 'ok' : 'no'}">${esc(st.notice.text)}</p>` : '';
+  const receipt = '<a class="btn ghost sm" href="receipt.html" target="_blank">Receipt</a>';
+  if (CP.active(t, now)) {
+    const left = t.budget - CP.spent(t);
+    return `<section class="card cp"><h3>Agent connected through the checkpoint · ${esc(t.id)}</h3>
+      <ul class="rules">${CP.rules(t).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      <p><strong>${money(left)}</strong> of ${money(t.budget)} left · ${Math.max(1, Math.round((t.expiresAt - now) / 60000))} min left</p>
+      ${t.cart.length ? `<div class="list">${t.cart.map(x => `<div class="row"><span class="s">${esc(x.storeName)}</span><span class="n">${money(x.price)}</span><div class="d">${esc(x.title.slice(0, 90))}</div><div class="a"><a class="btn ghost sm" href="${esc(x.url)}" target="_blank" rel="noopener">Open</a></div></div>`).join('')}</div>` : '<p class="small">The cart is empty.</p>'}
+      ${note}
+      <div class="a" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${t.cart.length ? '<button class="btn sm" data-act="order">Place order</button>' : ''}${receipt}<button class="btn sm danger" data-act="revoke">Revoke task</button></div>
+      <p class="small" style="margin-top:6px">The cart lives in Glasstag only. The checkpoint covers what the agent does here, not what you click on store sites.</p></section>`;
+  }
+  const ended = t ? `<p><strong>${t.revoked ? 'Task revoked.' : 'Time limit passed.'}</strong> Every action is refused until you start a new task. ${receipt}</p>` : '';
+  return `<section class="card cp"><h3>Checkpoint</h3>${ended}${note}
+    <form class="fix" data-form="task">
+      <label>Budget for this task, in dollars<input type="number" name="budget" min="1" step="1" value="${t ? t.budget : CP.DEFAULTS.budget}" required></label>
+      <label>Time limit, in minutes<input type="number" name="minutes" min="1" step="1" value="${t ? t.minutes : CP.DEFAULTS.minutes}" required></label>
+      <fieldset><legend>Stores the agent may read</legend>${SOURCES.map(s => `<label class="tick"><input type="checkbox" name="store" value="${s.id}" ${!t || t.stores.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('')}</fieldset>
+      <p class="small">The agent may never place an order, and never shares a price check unless research sharing is on.</p>
+      <button class="btn">${t ? 'Start a new task' : 'Start task'}</button></form></section>`;
 }
 
 function chipsFor(r) {
@@ -127,9 +174,7 @@ function chipsFor(r) {
 
 function renderProduct(l, listings, settings) {
   const r = C.read(l);
-  const lv0 = st.live[l.url];
-  if (!lv0 || (!lv0.running && Date.now() - lv0.t > 15 * 60000)) setTimeout(() => runLookup(l), 0);
-  const others = Object.values(listings).filter(o => o.url !== l.url && Date.now() - o.seen < 30 * 864e5);
+  const others = Object.values(listings).filter(o => o.url !== l.url && fresh(o));
   const g = { same: [], different: [], unknown: [] };
   for (const o of others) { const c = C.compare(l, o); if (c.verdict !== 'unrelated') g[c.verdict].push({ o, c }); }
   g.same.sort((a, b) => a.o.price - b.o.price); g.different.sort((a, b) => a.o.price - b.o.price);
@@ -139,17 +184,17 @@ function renderProduct(l, listings, settings) {
   const chk = st.checks[l.url];
   const row = (x, extra) => `<div class="row ${extra || ''}"><span class="s">${esc(x.o.storeName)}</span><span class="n">${money(x.o.price)}</span>
     <div class="d">${x.c.verdict === 'same' ? esc(x.o.sellerName || C.SELLER[C.read(x.o).seller]) : x.c.verdict === 'different' ? x.c.diffs.map(esc).join(' · ') : 'Not clear: ' + esc(x.c.unknowns.join(', '))} · seen ${ago(x.o.seen)}${x.o.priceSource === 'clean check' ? ' (clean check)' : x.o.priceSource === 'live product page' ? ' (live)' : x.o.priceSource === 'live search' ? ' (from search results)' : ''}</div>
-    <div class="a"><a class="btn ghost sm" href="${esc(x.o.url)}" target="_blank" rel="noopener">Open</a><button class="btn ghost sm" data-act="recheck" data-url="${esc(x.o.url)}">${st.busy[x.o.url] ? '<span class="spin"></span> Checking' : 'Refresh price'}</button></div></div>`;
+    <div class="a"><a class="btn ghost sm" href="${esc(x.o.url)}" target="_blank" rel="noopener">Open</a>${x.o.store === 'shopify' ? '' : `<button class="btn ghost sm" data-act="recheck" data-url="${esc(x.o.url)}">${st.busy[x.o.url] ? '<span class="spin"></span> Checking' : 'Refresh price'}</button>`}<button class="btn ghost sm" data-act="add" data-url="${esc(x.o.url)}">Add to cart</button>${x.c.verdict === 'same' && x.o.price < l.price - 0.005 ? `<span class="save">Save ${money(l.price - x.o.price)}</span>` : ''}</div></div>`;
 
-  app.innerHTML = `
+  app.innerHTML = `${taskCard()}
   <section class="card">
     <h3>${esc(l.storeName)} listing</h3>
     <h2>${r.product ? esc(r.product.name) : esc(l.title.slice(0, 120))}</h2>
-    ${r.product ? `<p class="small">${esc(l.title.slice(0, 140))}</p>` : '<p class="small">Not one of the products Glasstag is tuned for. It can still match this listing by UPC or model number.</p>'}
+    ${r.product ? `<p class="small">${esc(l.title.slice(0, 140))}</p>` : '<p class="small">Not one of the products Glasstag is tuned for. It can still match this listing by UPC or model number, and lists look-alikes under "Can\'t compare".</p>'}
     <div class="price">${money(l.price)}</div>
     <div class="chips">${chipsFor(r)}</div>
     ${r.model || r.gtin ? `<p class="small">${r.model ? 'Model ' + esc(l.model || r.model) : ''}${r.model && r.gtin ? ' · ' : ''}${r.gtin ? 'UPC/EAN ' + esc(r.gtin.replace(/^0+/, '')) : ''}</p>` : ''}
-    <button class="btn ghost sm" data-act="edit">Something wrong? Fix details</button>
+    <button class="btn ghost sm" data-act="edit">Something wrong? Fix details</button> <button class="btn ghost sm" data-act="add" data-url="${esc(l.url)}">Add to cart</button>
     <div id="fixbox"></div>
   </section>
 
@@ -180,7 +225,7 @@ function renderProduct(l, listings, settings) {
 function checkView(k, l) {
   if (k.status && k.status !== 'ok' && k.clean == null) {
     const why = k.status === 'blocked' ? `${esc(l.storeName)} blocked the automatic check (bot protection).` : k.status === 'noprice' ? `${esc(l.storeName)} only shows the price after its scripts run, so the automatic check couldn't read it.` : `The automatic check failed (${esc(k.msg || 'network error')}).`;
-    return `<div class="result"><p>${why}</p><p class="small">Do it by hand: open this page in an incognito window (Ctrl+Shift+N, or Cmd+Shift+N on Mac), then type the price you see.</p>
+    return `<div class="result"><p>${why}</p><p class="small">Do it by hand: open this page in a private window (Ctrl+Shift+P, or Cmd+Shift+P on Mac), then type the price you see.</p>
       <button class="btn sm" data-act="private">Open private window</button>
       <form class="fix" data-form="manual"><label>Price in private window<input type="number" step="0.01" min="0" name="clean" required></label><button class="btn sm">Compare</button></form></div>`;
   }
@@ -204,30 +249,47 @@ function fixForm(l) {
     <div style="display:flex;gap:6px"><button class="btn sm">Save</button><button type="button" class="btn ghost sm" data-act="cancel">Cancel</button></div></form>`;
 }
 
-async function saveListing(url, patch) {
-  const { listings = {} } = await getStore('listings');
-  listings[url] = { ...(listings[url] || {}), ...patch };
-  await chrome.storage.local.set({ listings });
+function saveListing(url, patch) {
+  saveQ = saveQ.then(async () => {
+    const { listings = {} } = await getStore('listings');
+    listings[url] = { ...(listings[url] || {}), ...patch };
+    await api.storage.local.set({ listings });
+  }).catch(() => {});
+  return saveQ;
 }
 
 /* ---------- events ---------- */
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act, l = st.listing;
-  if (act === 'relook') { delete st.live[l.url]; runLookup(l); return; }
-  if (act === 'reload') { chrome.tabs.reload(st.tabId); setTimeout(render, 2500); }
+  if (act === 'grant') { api.permissions.request({ origins: api.runtime.getManifest().host_permissions }).then(render); return; }
+  if (act === 'agent') { runAgent(l); return; }
+  if (act === 'revoke') { await GATE.revoke(); st.notice = null; st.live = {}; render(); return; }
+  if (act === 'order') { say('Place order', await GATE.request({ type: 'place-order' })); render(); return; }
+  if (act === 'add') {
+    const { listings = {} } = await getStore('listings');
+    const o = b.dataset.url === l.url ? l : listings[b.dataset.url];
+    say(`Add ${money(o.price)} at ${o.storeName}`, await GATE.request(cartAction(o))); render(); return;
+  }
+  if (act === 'reload') { api.tabs.reload(st.tabId); setTimeout(render, 2500); }
   if (act === 'edit') { st.editing = true; document.getElementById('fixbox').innerHTML = fixForm(l); }
   if (act === 'cancel') { st.editing = false; render(); }
-  if (act === 'private') chrome.windows.create({ url: l.url, incognito: true }).catch(() => chrome.tabs.create({ url: l.url }));
+  if (act === 'private') api.windows.create({ url: l.url, incognito: true }).catch(() => { api.tabs.create({ url: l.url }); });
   if (act === 'check') {
-    const url = l.url; st.checks[url] = { running: true }; render();
+    const url = l.url;
+    const v = await GATE.request({ type: 'check-price', store: l.store, storeName: l.storeName });
+    if (v.decision !== 'allowed') { say('Check my price', v); render(); return; }
+    st.checks[url] = { running: true }; render();
     const res = await cleanFetch(url);
     if (res.status === 'ok') { const rec = await recordCheck(l, l.price, res.price, 'automatic'); st.checks[url] = { status: 'ok', clean: res.price, how: 'automatic', shared: rec.shared }; }
     else st.checks[url] = res;
     render();
   }
   if (act === 'recheck') {
-    const url = b.dataset.url; st.busy[url] = true; render();
+    const url = b.dataset.url, s = E.storeFor(url);
+    const v = await GATE.request({ type: 'check-price', store: s.id, storeName: s.name });
+    if (v.decision !== 'allowed') { say('Refresh price', v); render(); return; }
+    st.busy[url] = true; render();
     const res = await cleanFetch(url); delete st.busy[url];
     if (res.status === 'ok') {
       const { listings = {} } = await getStore('listings'); const o = listings[url] || {};
@@ -239,12 +301,17 @@ app.addEventListener('click', async e => {
 app.addEventListener('change', async e => {
   if (e.target.dataset.act === 'sharing') {
     const { settings = {} } = await getStore('settings');
-    await chrome.storage.local.set({ settings: { ...settings, sharing: e.target.checked } });
+    await api.storage.local.set({ settings: { ...settings, sharing: e.target.checked } });
   }
 });
 app.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, l = st.listing;
+  if (f.dataset.form === 'task') {
+    const fd = new FormData(f);
+    await GATE.start({ budget: Number(fd.get('budget')), minutes: Number(fd.get('minutes')), stores: fd.getAll('store'), storeNames: Object.fromEntries(SOURCES.map(s => [s.id, s.name])) });
+    st.notice = null; st.live = {}; f.remove(); render();
+  }
   if (f.dataset.form === 'fix') {
     const fd = new FormData(f), variant = {};
     for (const [k, v] of fd.entries()) if (k.startsWith('ax:') && v) variant[k.slice(3)] = v;
@@ -263,9 +330,9 @@ app.addEventListener('submit', async e => {
 
 let timer = null;
 const soon = () => { clearTimeout(timer); timer = setTimeout(render, 250); };
-chrome.tabs.onActivated.addListener(() => { st.editing = false; soon(); });
-chrome.tabs.onUpdated.addListener((id, info) => { if (id === st.tabId && (info.url || info.status === 'complete')) soon(); });
-chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === 'listing') soon(); });
-chrome.storage.onChanged.addListener((ch) => { if (ch.listings && !st.editing && !Object.keys(st.busy).length) soon(); });
+api.tabs.onActivated.addListener(() => { st.editing = false; soon(); });
+api.tabs.onUpdated.addListener((id, info) => { if (id === st.tabId && (info.url || info.status === 'complete')) soon(); });
+api.runtime.onMessage.addListener(msg => { if (msg && msg.type === 'listing') soon(); });
+api.storage.onChanged.addListener((ch) => { if ((ch.listings || ch.task) && !st.editing && !Object.keys(st.busy).length) soon(); });
 render();
 }

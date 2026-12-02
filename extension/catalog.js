@@ -1,6 +1,6 @@
 /* Glasstag: product catalog and "same deal" matcher.
-   Tuned for 3 focus products (and their look-alike siblings). Anything else is matched
-   only by GTIN/UPC or model number, and otherwise left as "can't compare". */
+   Tuned products get full variant matching. Anything else is "same" only on a matching
+   GTIN/UPC or model number; a model number shared in the titles is "can't compare". */
 (function (G) {
   const norm = t => String(t || '')
     .replace(/[‐-―−]/g, '-').replace(/[   ]/g, ' ')
@@ -27,7 +27,15 @@
       find: [/990\s?evo/, /mz-?v9s/], axes: { capacity: CAP } },
     { id: '990pro', family: 'samsung-nvme', name: 'Samsung 990 PRO SSD', focus: true, query: 'Samsung 990 PRO 2TB',
       find: [/990\s?pro\b/, /mz-?v9p/],
-      axes: { capacity: CAP, heatsink: { dflt: 'No heatsink', 'With heatsink': [/with heatsink/, /heatsink(?![- ]?(ready|compatible))/, /v9p\dt0cw/] } } },
+      axes: { capacity: CAP, heatsink: { dflt: 'No heatsink', 'With heatsink': [/(?<!without )with heatsink/, /(?<!without |no |w\/o )heatsink(?![- ]?(ready|compatible))/, /v9p\dt0cw/] } } },
+    { id: 'ninja-bn701', family: 'ninja-blender', name: 'Ninja BN701 Professional Plus Blender', focus: true, query: 'Ninja BN701', find: [/\bbn701\b/], axes: {} },
+    { id: 'mx-master-3s', family: 'logitech-mx-master', name: 'Logitech MX Master 3S', focus: true, query: 'Logitech MX Master 3S',
+      find: [/mx master 3s/],
+      axes: { color: { Graphite: [/graphite/], 'Pale Gray': [/pale gr[ae]y/], Black: [/\bblack\b/] }, edition: { dflt: 'Standard', 'For Mac': [/for mac\b/] } } },
+    { id: 'stanley-quencher', family: 'stanley-quencher', name: 'Stanley Quencher H2.0 Tumbler', focus: true, query: 'Stanley Quencher H2.0 40 oz',
+      find: [/stanley.{0,40}quencher/, /quencher h2\.?0/],
+      axes: { size: { '40 oz': [/\b40\s?(oz|ounce)/], '30 oz': [/\b30\s?(oz|ounce)/], '20 oz': [/\b20\s?(oz|ounce)/], '14 oz': [/\b14\s?(oz|ounce)/], '64 oz': [/\b64\s?(oz|ounce)/] },
+        color: Object.fromEntries(['Black', 'Charcoal', 'Cream', 'Frost', 'Rose Quartz', 'Fog', 'Ash', 'Lilac', 'Azure', 'Stone', 'Plum', 'Shale'].map(c => [c, [new RegExp('\\b' + c.toLowerCase() + '\\b')]])) } },
   ];
 
   // Accessories that mention the product ("Case for Sony WH-1000XM6") are not the product.
@@ -48,6 +56,11 @@
     }
     return out;
   }
+
+  // For products outside the catalog: brand (first word) and model numbers found in a title.
+  const UNIT = /^(\d+(\.\d+)?(oz|tb|gb|mb|mah|w|v|hz|k|p|mm|cm|in|ft|qt|ml|l|lb|lbs|kg|g|ct|pk|pc|pcs|x|th|nd|rd|st|mp|ghz|khz)|usb-?c?\d*|wi-?fi\d*|\d+-in-\d+|\d+-(pack|piece|count|cup|quart|inch|speed))$/;
+  const titleModels = t => [...new Set((norm(t).match(/[a-z0-9][a-z0-9-]{2,}/g) || []).filter(w => /\d/.test(w) && /[a-z]/.test(w) && !UNIT.test(w)).map(normModel))];
+  const brandOf = t => (norm(t).match(/[a-z][a-z0-9&'-]+/) || [''])[0];
 
   const normModel = m => String(m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const normGtin = g => { const d = String(g || '').replace(/\D/g, ''); return d.length >= 8 ? d.padStart(14, '0') : ''; };
@@ -87,7 +100,12 @@
       else if (A.product || B.product) {
         // One side recognized, the other not: only related if the same family name shows up.
         return { verdict: 'unrelated', diffs, unknowns, A, B };
-      } else return { verdict: 'unrelated', diffs, unknowns, A, B };
+      } else {
+        // Neither is a tuned product: a model number shared in both titles, under the same brand, is a lead, not proof.
+        const mb = titleModels(b.title), brand = brandOf(a.title);
+        if (!brand || A.accessory || B.accessory || !norm(b.title).includes(brand) || norm(b.title).includes('for ' + brand) || !titleModels(a.title).some(m => mb.includes(m))) return { verdict: 'unrelated', diffs, unknowns, A, B };
+        unknowns.push('exact variant (matched by the model number in the title)');
+      }
     }
     if (A.condition === 'unknown' || B.condition === 'unknown') unknowns.push('condition');
     else if (A.condition !== B.condition) diffs.push(`Condition: ${B.condition}`);

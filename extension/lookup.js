@@ -100,22 +100,52 @@
       priceSource: 'live search', seen: Date.now() };
   }
 
-  async function lookStore(cur, store, query, onUpdate) {
+  /* ---------- Shopify Catalog: one more source, many independent merchants ---------- */
+  const SHOPIFY = { id: 'shopify', name: 'Shopify stores', search: q => `https://shop.app/search/results?query=${encodeURIComponent(q)}` };
+  const SOURCES = [...E.STORES, SHOPIFY];
+  async function shopifySearch(query) {
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+    try {
+      const r = await fetch('https://catalog.shopify.com/api/ucp/mcp', { method: 'POST', credentials: 'omit', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_catalog', arguments: {
+          meta: { 'ucp-agent': { profile: 'https://shopify.dev/ucp/agent-profiles/2026-08-25/valid-with-capabilities.json' } },
+          catalog: { query, view: 'compact', pagination: { limit: 20 }, filters: { available: true, ships_to: { country: 'US' } }, context: { address_country: 'US' } } } } }) });
+      if (!r.ok) return { status: r.status === 429 ? 'blocked' : 'error' };
+      const products = (await r.json()).result.structuredContent.products;
+      return { status: 'ok', items: products.map(p => ({ p, v: p.variants[0] })).filter(({ v }) => v.price.currency === 'USD').map(({ p, v }) => ({
+        url: v.url, store: 'shopify', storeName: v.seller.name + ' (Shopify)', title: p.title.slice(0, 300), price: v.price.amount / 100, currency: 'USD', isProduct: true,
+        condition: E.condFromText(p.title) || 'New', sellerName: v.seller.name, sellerType: 'thirdparty', model: '', gtin: '', priceSource: 'Shopify Catalog', seen: Date.now() })) };
+    } finally { clearTimeout(timer); }
+  }
+  async function lookShopify(cur, query, onUpdate) {
+    const searchUrl = SHOPIFY.search(query);
+    let res; try { res = await shopifySearch(query); } catch (e) { return { status: 'error', searchUrl }; }
+    if (res.status !== 'ok') return { status: res.status, searchUrl };
+    const found = keep(cur, res.items.map(l => ({ l, x: {} }))).map(c => c.l);
+    found.forEach(l => onUpdate && onUpdate(l));
+    return found.length ? { status: 'ok', searchUrl, found: found.length } : { status: 'none', searchUrl, scanned: res.items.length };
+  }
+
+  // Keep results that are the same item or a close relative, best three first.
+  const keep = (cur, cands) => cands.map(c => ({ ...c, r: C.compare(cur, c.l) }))
+    .filter(c => c.r.verdict !== 'unrelated' && !(cur.price && c.l.price < cur.price * 0.4))
+    .sort((a, b) => (RANK[a.r.verdict] - RANK[b.r.verdict]) || (!!a.x.sponsored - !!b.x.sponsored) || a.l.price - b.l.price).slice(0, 3);
+
+  async function lookStore(cur, store, query, onUpdate, ask) {
+    if (store.id === 'shopify') return lookShopify(cur, query, onUpdate);
     const searchUrl = store.search(query);
     let res;
     try { res = await get(searchUrl); } catch (e) { return { status: 'error', searchUrl }; }
     const raw = readResults(res.doc, store, res.url);
     if (!raw.length) return { status: looksBlocked(res.doc, res.status) ? 'blocked' : 'unreadable', searchUrl };
-    // Keep results that are the same item or a close relative (same product family).
-    let cands = raw.map(x => ({ x, l: asListing(x, store) })).map(c => ({ ...c, r: C.compare(cur, c.l) }))
-      .filter(c => c.r.verdict !== 'unrelated' && !(cur.price && c.l.price < cur.price * 0.4)).sort((a, b) => (RANK[a.r.verdict] - RANK[b.r.verdict]) || (!!a.x.sponsored - !!b.x.sponsored) || a.l.price - b.l.price);
+    const cands = keep(cur, raw.map(x => ({ x, l: asListing(x, store) })));
     if (!cands.length) return { status: 'none', searchUrl, scanned: raw.length };
-    cands = cands.slice(0, 3);
     // Open the top two to confirm the details on the product page itself.
     const found = [];
     for (const [i, c] of cands.entries()) {
       let l = c.l;
-      if (i < 2) {
+      if (i < 2 && await ask({ type: 'open-result', store: store.id, storeName: store.name, url: c.l.url })) {
         try {
           const p = await get(c.l.url);
           const d = E.extract(p.doc, p.url);
@@ -136,16 +166,18 @@
     return cur.model || cur.title.split(/\s+/).slice(0, 7).join(' ');
   }
 
-  // Runs all other stores in parallel. onStore(storeId, result) and onListing(listing) report progress.
-  async function lookAll(cur, onStore, onListing) {
+  // Runs all other sources in parallel. onStore(storeId, result) and onListing(listing) report progress.
+  // ask(action) is the checkpoint: it resolves to true only if the action is allowed.
+  async function lookAll(cur, onStore, onListing, ask) {
     const q = queryFor(cur);
-    await Promise.all(E.STORES.filter(s => s.id !== cur.store).map(async s => {
+    await Promise.all(SOURCES.filter(s => s.id !== cur.store).map(async s => {
       onStore(s.id, { status: 'running', searchUrl: s.search(q) });
-      let r; try { r = await lookStore(cur, s, q, onListing); } catch (e) { r = { status: 'error', searchUrl: s.search(q) }; }
+      if (!await ask({ type: 'search-store', store: s.id, storeName: s.name })) { onStore(s.id, { status: 'refused', searchUrl: s.search(q) }); return; }
+      let r; try { r = await lookStore(cur, s, q, onListing, ask); } catch (e) { r = { status: 'error', searchUrl: s.search(q) }; }
       onStore(s.id, r);
     }));
     return q;
   }
 
-  G.GT_LOOKUP = { lookAll, readResults, queryFor };
+  G.GT_LOOKUP = { lookAll, readResults, queryFor, SOURCES };
 })(typeof window !== 'undefined' ? window : globalThis);

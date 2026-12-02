@@ -4,7 +4,7 @@ A browser extension for Chrome and Firefox. On a store product page it checks th
 
 Class prototype for TECH 5900 Product Studio, Group 101. Requirements are in [docs/PRD.md](docs/PRD.md).
 
-> **Status.** The price comparison, "Check my price" and research sharing work today (the Glasstag zips in `chrome/` and `firefox/`). The agent, checkpoint, cart, receipt and Shopify Catalog source are specified in the PRD and not built yet. Sections marked *(planned)* describe them.
+> **Status.** Everything below is built. The agent, checkpoint and Shopify Catalog source have been checked from the command line only, not yet in Chrome or Firefox.
 
 ## What it does
 
@@ -14,17 +14,17 @@ Class prototype for TECH 5900 Product Studio, Group 101. Requirements are in [do
 | Live prices at the other stores, sorted into "Same deal", "Not the same deal", "Can't compare" | Works |
 | "Check my price" against a session without your cookies | Works |
 | Opt-in research sharing, "My data" page, CSV export and import | Works |
-| Shopify Catalog as a seventh price source | Planned |
-| Shopping agent with plain-language rules, budget and time limit | Planned |
-| Allowed or refused verdict on every agent action | Planned |
-| Signed receipt you can download and verify | Planned |
-| "Revoke task" kill switch | Planned |
+| Shopify Catalog as a seventh price source | Built, not yet browser-tested |
+| Shopping agent with plain-language rules, budget and time limit | Built, not yet browser-tested |
+| Allowed or refused verdict on every agent action | Built, not yet browser-tested |
+| Signed receipt you can download and verify | Built, not yet browser-tested |
+| "Revoke task" kill switch | Built, not yet browser-tested |
 
 No account, API key or server is needed. No real order is ever placed: the cart lives inside the extension.
 
 ## Install
 
-Get the code from this repo (**Code > Download ZIP**, or `git clone`) and use the `chrome/` or `firefox/` folder, or use a `glasstag-chrome.zip` / `glasstag-firefox.zip` from a teammate.
+Get the code from this repo (`git clone`, or **Code > Download ZIP**) and run `node build.mjs` in it (needs Node 18+ and `zip`). That writes `dist/chrome/`, `dist/firefox/` and a zip of each. Load the `dist/` folder directly, or pass the zip to a teammate who has no Node.
 
 ### Chrome
 
@@ -63,14 +63,14 @@ Remove Glasstag on the extensions page, unzip the new version, and load it again
 7. To share checks for research, tick **Research sharing**. It is off by default.
 8. Click **My data** to see shared checks, download a CSV, or delete everything.
 
-### The agent and the checkpoint *(planned)*
+### The agent and the checkpoint
 
-1. The top of the panel shows the rules for this task, for example: "May add items to the cart, up to $300 in total. Only for the next 60 minutes. May never place an order."
-2. Before starting, change the budget or time limit, or untick stores the agent may not read.
-3. Click **Find me the best deal**. The agent lists each step, and each one is marked allowed or refused with the rule that decided it.
-4. The cart shows what was added and how much budget is left.
-5. Click **Receipt** to see every decision, download the signed receipt, and verify it.
-6. Click **Revoke task** to empty the cart and stop the agent. **New task** starts over.
+1. At the top of the panel, set the budget and time limit, untick stores the agent may not read, and click **Start task**. The panel then shows the rules, for example: "May add items to the cart, up to $300.00 in total. Only for 60 minutes. May never place an order."
+2. Click **Find me the best deal**. The agent searches each store, and each one is marked allowed or refused with the rule that decided it.
+3. The cart shows what was added and how much budget is left.
+4. **Add to cart** on any result and **Place order** go through the same checkpoint.
+5. Click **Receipt** to see every decision and download the signed receipt. Check a downloaded file with `node tools/verify-receipt.cjs receipt.json`.
+6. Click **Revoke task** to empty the cart and stop the agent. **Start a new task** starts over.
 
 ## Demo
 
@@ -87,12 +87,12 @@ The six steps from the Group 101 executive summary. Run the whole script once on
 
 - Listings Glasstag has read, your price checks, the cart and the receipt are stored in the browser's extension storage.
 - Price checks are marked as shared only if you tick **Research sharing**. Sharing means they appear in the CSV you export; the extension uploads nothing.
-- The extension only contacts the six store sites, and `catalog.shopify.com` once that source is added.
+- The extension only contacts the six store sites and `catalog.shopify.com`.
 - The checkpoint governs what the agent does through the extension. Anything you click yourself on a store site is outside it.
 
 ## Limits
 
-- The "same deal" matcher is tuned today for three products: Sony WH-1000XM6, Apple AirPods Pro 3 and Samsung 990 PRO 2TB. Other products are matched only by UPC or model number. Planned: about 10 tuned products and a general matcher for everything else.
+- The "same deal" matcher is tuned for 10 products: Sony WH-1000XM6 and XM5, Apple AirPods Pro 3 and 2, Samsung 990 PRO, 990 EVO Plus and 9100 PRO, Ninja BN701, Logitech MX Master 3S and Stanley Quencher. Any other product is "same" only on a matching UPC or model number; a model number shared in the titles is listed under "Can't compare".
 - Stores sometimes block the live lookups. The panel says so and keeps a link to open the store yourself.
 - The agent is scripted. It follows fixed steps and does not use an AI model.
 
@@ -100,11 +100,12 @@ The six steps from the Group 101 executive summary. Run the whole script once on
 
 | Path | What it is |
 |---|---|
-| `chrome/` | The Chrome extension as received |
-| `firefox/` | The Firefox extension as received; same code, different manifest and panel wiring |
+| `extension/` | The one source tree for both browsers |
+| `build.mjs` | Writes `dist/chrome` and `dist/firefox` with each browser's manifest |
+| `tools/verify-receipt.cjs` | Checks a downloaded receipt without the extension |
 | `docs/PRD.md` | Requirements for the merged product |
 
-Files inside each extension: `extract.js` reads a product page, `catalog.js` decides "same deal", `lookup.js` searches the other stores, `sidepanel.js` draws the panel, `data.js` draws "My data", `content.js` runs on store pages, `background.js` opens the panel.
+Files inside `extension/`: `checkpoint.js` holds the rules, `gate.js` is the only way an action reaches them, `receipt.js` signs and verifies, `extract.js` reads a product page, `catalog.js` decides "same deal", `lookup.js` searches the other stores, `sidepanel.js` draws the panel, `data.js` draws "My data", `content.js` runs on store pages, `background.js` opens the panel.
 
 ## Where this came from
 
