@@ -76,7 +76,7 @@ async function runAgent(l) {
     } catch (e) {}
     await saveQ;
     const { listings = {}, task } = await getStore(['listings', 'task']);
-    const same = Object.values(listings).filter(o => o.url !== l.url && o.seen >= lv.t && task && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
+    const same = Object.values(listings).filter(o => o.url !== l.url && o.seen >= lv.t && o.priceSource !== 'live search' && task && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
     const best = [l, ...same].sort((a, b) => a.price - b.price)[0];
     say(`Agent asked to add the cheapest same deal (${money(best.price)} at ${best.storeName})`, await ask(cartAction(best)));
   } else { lv.refused = true; say('Agent asked to read this page', read); }
