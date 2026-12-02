@@ -1,7 +1,7 @@
 /* Glasstag receipt: hash chain over every checkpoint decision, signed with a key that stays
    in this browser. Uses only Web Crypto, so the same file verifies receipts in Node. */
 (function (G) {
-  const subtle = G.crypto.subtle;
+  const subtle = (G.crypto || require('node:crypto').webcrypto).subtle;
   const bytes = s => new TextEncoder().encode(s);
   const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
   const unhex = s => new Uint8Array((s.match(/../g) || []).map(h => parseInt(h, 16)));
@@ -10,7 +10,12 @@
     'ECDSA-P256-SHA256': { gen: { name: 'ECDSA', namedCurve: 'P-256' }, sign: { name: 'ECDSA', hash: 'SHA-256' } },
   };
 
-  async function hashEntry(body) { return hex(await subtle.digest('SHA-256', bytes(JSON.stringify(body)))); }
+  // Keys are sorted, because browser storage does not keep the order they were written in.
+  const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']'
+    : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v);
+  const sha = async text => hex(await subtle.digest('SHA-256', bytes(text)));
+  const hashEntry = body => sha(canon(body));
+  const fingerprint = async jwk => (await sha(canon(jwk))).slice(0, 16).replace(/(....)(?=.)/g, '$1 ');
 
   // The private key is non-extractable and lives in IndexedDB; it cannot be exported.
   const db = () => new Promise((ok, bad) => {
@@ -34,14 +39,14 @@
     return made;
   }
 
-  const signedText = r => JSON.stringify({ taskId: r.taskId, startedAt: r.startedAt, rules: r.rules, entries: r.entries });
+  const signedText = r => canon({ taskId: r.taskId, startedAt: r.startedAt, rules: r.rules, entries: r.entries });
 
   async function build(task, rules) {
     const key = await signingKey();
     const r = { format: 'glasstag-receipt-1', taskId: task.id, startedAt: task.startedAt, rules, entries: task.entries };
     r.signature = {
       algorithm: key.algorithm,
-      signs: 'JSON.stringify of { taskId, startedAt, rules, entries }, UTF-8',
+      signs: 'JSON of { taskId, startedAt, rules, entries } with object keys sorted and no spaces, UTF-8',
       publicKey: await subtle.exportKey('jwk', key.pair.publicKey),
       value: hex(await subtle.sign(ALGS[key.algorithm].sign, key.pair.privateKey, bytes(signedText(r)))),
     };
@@ -50,7 +55,7 @@
 
   // Returns { ok, problems[] }. Checks the hash chain first, then the signature.
   async function verify(r) {
-    const problems = [];
+    const problems = []; let signer = '';
     try {
       let previous = r.taskId;
       for (const [i, e] of r.entries.entries()) {
@@ -63,11 +68,12 @@
       const alg = ALGS[r.signature.algorithm];
       if (!alg) problems.push('Unknown signature algorithm.');
       else {
+        signer = await fingerprint(r.signature.publicKey);
         const pub = await subtle.importKey('jwk', r.signature.publicKey, alg.gen, true, ['verify']);
         if (!await subtle.verify(alg.sign, pub, unhex(r.signature.value), bytes(signedText(r)))) problems.push('The signature does not match the receipt.');
       }
     } catch (e) { problems.push('The receipt could not be read: ' + (e.message || e)); }
-    return { ok: !problems.length, problems };
+    return { ok: !problems.length, problems, signer };
   }
 
   G.GT_RECEIPT = { hashEntry, build, verify };

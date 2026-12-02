@@ -34,6 +34,7 @@
   function judge(t, a, now, ctx) {
     const no = reason => ({ decision: 'refused', reason });
     if (!t) return no('No task has been started.');
+    if (a.task && a.task !== t.id) return no('This step belongs to an earlier task.');
     if (t.revoked) return no('The task was revoked.');
     if (now >= t.expiresAt) return no('The time limit has passed.');
     if (a.type === 'place-order') return no('The agent may never place an order.');

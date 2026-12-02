@@ -2,8 +2,11 @@
    checkpoint, recorded in the receipt chain, and saved before the caller hears the answer. */
 (function (G) {
   const api = G.browser || G.chrome, CP = G.GT_CHECKPOINT, R = G.GT_RECEIPT;
+  // One action at a time, across every open Glasstag page where the browser has Web Locks.
   let queue = Promise.resolve();
-  const inTurn = run => { const p = queue.then(run); queue = p.catch(() => {}); return p; };
+  const inTurn = G.navigator && G.navigator.locks
+    ? run => G.navigator.locks.request('glasstag-task', run)
+    : run => { const p = queue.then(run); queue = p.catch(() => {}); return p; };
   const load = () => api.storage.local.get(['task', 'settings']).then(({ task = null, settings = {} }) => ({ task, settings }));
   const save = task => api.storage.local.set({ task });
 

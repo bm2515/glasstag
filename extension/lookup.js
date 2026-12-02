@@ -113,9 +113,10 @@
           catalog: { query, view: 'compact', pagination: { limit: 20 }, filters: { available: true, ships_to: { country: 'US' } }, context: { address_country: 'US' } } } } }) });
       if (!r.ok) return { status: r.status === 429 ? 'blocked' : 'error' };
       const products = (await r.json()).result.structuredContent.products;
-      return { status: 'ok', items: products.map(p => ({ p, v: p.variants[0] })).filter(({ v }) => v.price.currency === 'USD').map(({ p, v }) => ({
-        url: v.url, store: 'shopify', storeName: v.seller.name + ' (Shopify)', title: p.title.slice(0, 300), price: v.price.amount / 100, currency: 'USD', isProduct: true,
-        condition: E.condFromText(p.title) || 'New', sellerName: v.seller.name, sellerType: 'thirdparty', model: '', gtin: '', priceSource: 'Shopify Catalog', seen: Date.now() })) };
+      const used = v => (v.condition || []).some(c => c !== 'new');
+      return { status: 'ok', items: products.flatMap(p => p.variants.map(v => ({ p, v }))).filter(({ v }) => v.price.currency === 'USD').map(({ p, v }) => ({
+        url: v.url, store: 'shopify', storeName: v.seller.name + ' (Shopify)', title: [p.title, ...(v.options || []).map(o => o.label)].join(' ').slice(0, 300), price: v.price.amount / 100, currency: 'USD', isProduct: true,
+        condition: E.condFromText(p.title) || (used(v) ? 'Used' : 'New'), sellerName: v.seller.name, sellerType: 'thirdparty', model: '', gtin: '', priceSource: 'Shopify Catalog', seen: Date.now() })) };
     } finally { clearTimeout(timer); }
   }
   async function lookShopify(cur, query, onUpdate) {
@@ -145,7 +146,7 @@
     const found = [];
     for (const [i, c] of cands.entries()) {
       let l = c.l;
-      if (i < 2 && await ask({ type: 'open-result', store: store.id, storeName: store.name, url: c.l.url })) {
+      if (i < 2 && E.storeFor(c.l.url).id === store.id && await ask({ type: 'open-result', store: store.id, storeName: store.name, url: c.l.url })) {
         try {
           const p = await get(c.l.url);
           const d = E.extract(p.doc, p.url);

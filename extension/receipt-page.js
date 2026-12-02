@@ -8,7 +8,8 @@ function show(r, check, source) {
   const n = d => r.entries.filter(e => e.decision === d).length;
   app.innerHTML = `<h1>Receipt for ${esc(r.taskId)}</h1>
     <p class="small">${esc(source)}</p>
-    <p class="verdict ${check.ok ? 'ok' : 'no'}">${check.ok ? `Valid. ${r.entries.length} entries, signed with ${esc(r.signature.algorithm)}. Nothing was changed after it was recorded.` : 'NOT valid. ' + check.problems.map(esc).join(' ')}</p>
+    <p class="verdict ${check.ok ? 'ok' : 'no'}">${check.ok ? `Valid. ${r.entries.length} entries, signed with ${esc(r.signature.algorithm)}. Nothing was changed after it was signed.` : 'NOT valid. ' + check.problems.map(esc).join(' ')}</p>
+    ${check.signer ? `<p class="small">Signed by the browser key <strong>${esc(check.signer)}</strong>. A valid receipt shows it was not changed after signing, not who signed it: ask the sender to confirm this key.</p>` : ''}
     <div class="card" style="margin-top:12px"><h3>Rules</h3><ul class="rules">${r.rules.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <p>${n('allowed')} allowed · ${n('refused')} refused</p></div>
     <div class="card"><h3>Every action, in order</h3>${r.entries.map(e => `<div class="entry ${esc(e.decision)}"><strong>${e.sequence}. ${esc(e.action)}</strong><div class="small">${when(e.at)} · ${esc(e.decision)} · ${esc(e.reason)}</div></div>`).join('')}</div>

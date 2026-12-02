@@ -66,16 +66,19 @@ const say = (what, v) => { st.notice = { ok: v.decision === 'allowed', text: `${
 async function runAgent(l) {
   const lv = st.live[l.url] = { running: true, t: Date.now(), stores: {} };
   st.notice = null; soon();
-  const read = await GATE.request({ type: 'read-page', store: l.store, storeName: l.storeName });
+  // Steps carry the task they started under, so they are refused if that task is replaced mid-run.
+  const { task: mine } = await getStore('task'), id = mine ? mine.id : 'none';
+  const ask = a => GATE.request({ ...a, task: id });
+  const read = await ask({ type: 'read-page', store: l.store, storeName: l.storeName });
   if (read.decision === 'allowed') {
     try {
-      lv.query = await globalThis.GT_LOOKUP.lookAll(l, (sid, r) => { lv.stores[sid] = r; soon(); }, x => saveFound(x), GATE.allowed);
+      lv.query = await globalThis.GT_LOOKUP.lookAll(l, (sid, r) => { lv.stores[sid] = r; soon(); }, x => saveFound(x), a => ask(a).then(v => v.decision === 'allowed'));
     } catch (e) {}
     await saveQ;
     const { listings = {}, task } = await getStore(['listings', 'task']);
-    const same = Object.values(listings).filter(o => o.url !== l.url && fresh(o) && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
+    const same = Object.values(listings).filter(o => o.url !== l.url && o.seen >= lv.t && task && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
     const best = [l, ...same].sort((a, b) => a.price - b.price)[0];
-    say(`Agent asked to add the cheapest same deal (${money(best.price)} at ${best.storeName})`, await GATE.request(cartAction(best)));
+    say(`Agent asked to add the cheapest same deal (${money(best.price)} at ${best.storeName})`, await ask(cartAction(best)));
   } else { lv.refused = true; say('Agent asked to read this page', read); }
   lv.running = false; lv.t = Date.now(); soon();
 }
