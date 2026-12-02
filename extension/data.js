@@ -8,7 +8,7 @@ const storeName = id => (E.STORES.find(s => s.id === id) || {}).name || id;
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const COLS = ['date', 'store', 'product', 'key', 'price_seen', 'clean_price', 'gap_pct', 'method', 'device'];
 // A leading ' stops spreadsheets from running a cell that starts with = + - or @ as a formula.
-const csvCell = v => { const s = (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" : '') + v; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const csvCell = v => { const s = (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" : '') + v; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
 async function render(msg) {
   const { checks = [], listings = {}, imported = [] } = await api.storage.local.get(['checks', 'listings', 'imported']);
