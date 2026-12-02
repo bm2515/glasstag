@@ -24,7 +24,7 @@
     { id: '9100pro', family: 'samsung-nvme', name: 'Samsung 9100 PRO SSD', query: 'Samsung 9100 PRO',
       find: [/9100\s?pro/, /mz-?vap/], axes: { capacity: CAP } },
     { id: '990evo', family: 'samsung-nvme', name: 'Samsung 990 EVO Plus SSD', query: 'Samsung 990 EVO Plus',
-      find: [/990\s?evo/, /mz-?v9s/], axes: { capacity: CAP } },
+      find: [/990\s?evo\s?plus/, /mz-?v9s/], axes: { capacity: CAP } },
     { id: '990pro', family: 'samsung-nvme', name: 'Samsung 990 PRO SSD', focus: true, query: 'Samsung 990 PRO 2TB',
       find: [/990\s?pro\b/, /mz-?v9p/],
       axes: { capacity: CAP, heatsink: { dflt: 'No heatsink', 'With heatsink': [/(?<!without )with heatsink/, /(?<!without |no |w\/o )heatsink(?![- ]?(ready|compatible))/, /v9p\dt0cw/] } } },
