@@ -39,7 +39,8 @@
   ];
 
   // Accessories that mention the product ("Case for Sony WH-1000XM6") are not the product.
-  const ACCESSORY = [/\b(case|cover|ear ?pads?|cushions?|replacement|skin|protector|stand|holder|hanger|strap|ear ?tips|cable|charger|adapter|lids?|straws?|boot|sleeve|handle|pitcher|blades?|cups?)\s+(for|compatible)\b/,
+  const ACCESSORY = [/\b(case|cover|ear ?pads?|cushions?|replacement|skin|protector|stand|holder|hanger|strap|ear ?tips|cable|charger|adapter)\s+(for|compatible)\b/,
+    /(?<!\b(with|and|plus|includes)( an?| the)? )\b(lids?|straws?|boot|sleeve|handle|pitcher|blades?|cups?)\s+(for|compatible)\b/,
     /\bcompatible with\b/, /^\s*(hard |protective |travel |carrying )?(case|cover|ear ?pads?|cushions?|skin|stand|holder)\b/];
   function identify(text) {
     const t = norm(text);
