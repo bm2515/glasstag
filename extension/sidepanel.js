@@ -159,10 +159,9 @@ function renderHome(listings, msg, offerReload) {
 function bar() {
   const t = st.task, now = Date.now(), on = CP.active(t, now);
   const note = st.notice ? `<p class="verdict ${st.notice.ok ? 'ok' : 'no'}">${esc(st.notice.text)}</p>` : '';
-  const receipt = t ? ' · <a href="receipt.html" target="_blank">Receipt</a>' : '';
-  const line = on
-    ? `<span>Agent: <b>${money(t.budget - CP.spent(t))}</b> of ${money(t.budget)} left · never places orders</span><span><button class="link" data-act="revoke">Stop agent</button>${receipt}</span>`
-    : `<span>Agent: ${money(t ? t.budget : CP.DEFAULTS.budget)} budget · never places orders</span><span>${receipt.slice(3)}</span>`;
+  const busy = on && (t.cart.length || Object.values(st.live).some(v => v.running));
+  const line = `<span>Agent spending limit: <b>${money(on ? t.budget - CP.spent(t) : t ? t.budget : CP.DEFAULTS.budget)}</b>${on ? ' left' : ''} · never places orders</span>`
+    + (busy ? '<button class="link" data-act="revoke">Stop agent</button>' : '');
   const cart = on && t.cart.length ? `<div class="cartline"><span>Cart: ${t.cart.length} item${t.cart.length > 1 ? 's' : ''}, ${money(CP.spent(t))}</span><button class="btn sm" data-act="order">Place order</button></div>` : '';
   const form = `<form class="fix" data-form="task">
       <label>Budget, in dollars<input type="number" name="budget" min="1" step="1" value="${t ? t.budget : CP.DEFAULTS.budget}" required></label>
