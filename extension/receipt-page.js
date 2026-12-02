@@ -12,7 +12,7 @@ function show(r, check, source) {
     ${check.signer ? `<p class="small">Signed by the browser key <strong>${esc(check.signer)}</strong>. A valid receipt shows it was not changed after signing, not who signed it: ask the sender to confirm this key.</p>` : ''}
     <div class="card" style="margin-top:12px"><h3>Rules</h3><ul class="rules">${r.rules.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <p>${n('allowed')} allowed · ${n('refused')} refused</p></div>
-    <div class="card"><h3>Every action, in order</h3>${r.entries.map(e => `<div class="entry ${esc(e.decision)}"><strong>${e.sequence}. ${esc(e.action)}</strong><div class="small">${when(e.at)} · ${esc(e.decision)} · ${esc(e.reason)}</div></div>`).join('')}</div>
+    <div class="card"><h3>Every action, in order</h3>${r.entries.map(e => `<div class="entry ${esc(e.decision)}"><strong>${esc(e.sequence)}. ${esc(e.action)}</strong><div class="small">${when(e.at)} · ${esc(e.decision)} · ${esc(e.reason)}</div></div>`).join('')}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="save">Download signed receipt</button><label class="btn ghost">Check a receipt file<input type="file" id="open" accept=".json,application/json" hidden></label><button class="btn ghost" id="mine">Show my current task</button></div>
     <p class="small" style="margin-top:10px">Anyone can check the file without Glasstag: <code>node tools/verify-receipt.cjs receipt.json</code>. The signing key stays in this browser and cannot be exported.</p>`;
   document.getElementById('save').onclick = () => {
