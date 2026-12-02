@@ -43,7 +43,7 @@
     if (a.type === 'add-to-cart') {
       if (a.currency !== 'USD') return no('The budget is in USD only.');
       const left = t.budget - spent(t);
-      if (a.price > left + 0.005) return no(`Over budget: only ${usd(left)} is left.`);
+      if (a.price > left + 0.005) return no(`Only ${usd(left)} of your ${usd(t.budget)} budget is left.`);
     }
     return { decision: 'allowed', reason: 'Within the stores, budget and time limit.' };
   }

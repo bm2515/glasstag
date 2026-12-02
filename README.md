@@ -54,34 +54,24 @@ Remove Glasstag on the extensions page, unzip the new version, and load it again
 
 ## Use
 
-1. In the panel, under **Try it with these**, click a store next to a product.
-2. Open an actual product page, not the search results.
-3. Wait about 10 seconds. The panel shows the product, price, variant and seller.
-4. Read **Live prices at other stores**, then **Same deal**, **Not the same deal** and **Can't compare**.
-5. Click **Open** on a result to go to that store.
-6. Click **Check my price** to compare with a session without your cookies. If the store blocks it, open the page in a private window, type the price you see into the panel and click **Compare**.
-7. To share checks for research, tick **Research sharing**. It is off by default.
-8. Click **My data** to see shared checks, download a CSV, or delete everything.
-
-### The agent and the checkpoint
-
-1. At the top of the panel, set the budget and time limit, untick stores the agent may not read, and click **Start task**. The panel then shows the rules, for example: "May add items to the cart, up to $300.00 in total. Only for 60 minutes. May never place an order."
-2. Click **Find me the best deal**. The agent searches each store, and each one is marked allowed or refused with the rule that decided it.
-3. The cart shows what was added and how much budget is left.
-4. **Add to cart** on any result and **Place order** go through the same checkpoint.
-5. Click **Receipt** to see every decision and download the signed receipt. Check a downloaded file with `node tools/verify-receipt.cjs receipt.json`.
-6. Click **Revoke task** to empty the cart and stop the agent. **Start a new task** starts over.
+1. Open a product page at one of the six stores, not the search results.
+2. Click **Find cheaper deals**. The agent starts with the default rules ($300, 60 minutes, all stores) and searches the other stores.
+3. **Cheaper elsewhere** lists exact matches, biggest saving first. Click **Open** to go to the store, or **Add to cart**.
+4. **Change agent rules** sets the budget, time limit and stores. **Stop agent** empties the cart and stops it; the next **Find cheaper deals** starts it again.
+5. **Receipt** shows every decision and downloads the signed receipt. Check a file with `node tools/verify-receipt.cjs receipt.json`.
+6. **More tools** has **Check my price** (reloads the page without your cookies and compares), **Fix details** and **Research sharing**, which is off by default.
+7. **My data** shows shared checks, downloads a CSV or deletes everything.
 
 ## Demo
 
-The six steps from the Group 101 executive summary. Run the whole script once on the demo laptop before presenting.
+Run the whole script once on the demo laptop before presenting.
 
-1. Open the panel on a Sony WH-1000XM6 product page: the agent is connected through the checkpoint.
-2. Read out the rules and untick one store.
-3. Click **Find me the best deal**: the cheapest same deal is added to the cart, allowed.
-4. Show three refusals: a search at the unticked store, an add that exceeds the budget, and **Place order**.
+1. Open the panel on a product page, for example the Logitech MX Master 3S on Amazon.
+2. Click **Change agent rules**, untick one store and click **Use these rules**.
+3. Click **Find cheaper deals**: the cheapest same deal is added to the cart, allowed.
+4. Show the refusals: the unticked store, **Add to cart** until the budget runs out, and **Place order**.
 5. Open the receipt, download it and verify it.
-6. Click **Revoke task**, then show that the next action is refused.
+6. Click **Stop agent**: the cart empties and the agent stops.
 
 ## What stays on your computer
 

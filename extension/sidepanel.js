@@ -8,7 +8,7 @@ const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 
 const storeName = id => (SOURCES.find(s => s.id === id) || {}).name || id;
 const testTab = Number(new URLSearchParams(location.search).get('tab')) || null; // for automated tests
 
-const st = { tabId: null, url: '', listing: null, checks: {}, editing: false, busy: {}, live: {}, notice: null };
+const st = { tabId: null, url: '', listing: null, checks: {}, editing: false, busy: {}, live: {}, notice: null, open: new Set() };
 
 async function activeTab() {
   if (testTab) return api.tabs.get(testTab);
@@ -35,12 +35,18 @@ async function cleanFetch(url) {
   } catch (e) { return { status: 'error', msg: String(e.message || e) }; }
 }
 
+async function shareOk(listing) {
+  const { settings = {}, task } = await getStore(['settings', 'task']);
+  if (!settings.sharing) return false;
+  return CP.active(task, Date.now()) ? GATE.allowed({ type: 'share-check', store: listing.store, storeName: listing.storeName }) : true;
+}
+
 async function recordCheck(listing, yours, clean, how) {
   const { checks = [] } = await getStore('checks');
   const r = C.read(listing);
   const rec = { t: Date.now(), store: listing.store, product: r.product ? r.product.name + (Object.keys(r.variant).length ? ' (' + Object.values(r.variant).join(', ') + ')' : '') : listing.title.slice(0, 80),
     key: r.gtin || r.model || '', url: listing.url, yours, clean, gapPct: +((yours - clean) / clean * 100).toFixed(2), how,
-    platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '', shared: await GATE.allowed({ type: 'share-check', store: listing.store, storeName: listing.storeName }) };
+    platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '', shared: await shareOk(listing) };
   checks.push(rec);
   await api.storage.local.set({ checks: checks.slice(-2000) });
   return rec;
@@ -60,12 +66,21 @@ function saveFound(x) {
 }
 const fresh = o => Date.now() - o.seen < 30 * 864e5;
 const cartAction = o => ({ type: 'add-to-cart', store: o.store, storeName: o.storeName, title: o.title, price: o.price, currency: o.currency || 'USD', url: o.url });
-const say = (what, v) => { st.notice = { ok: v.decision === 'allowed', text: `${what}: ${v.decision}. ${v.reason}` }; };
+const say = (done, notDone, v) => { st.notice = { ok: v.decision === 'allowed', text: v.decision === 'allowed' ? done : `${notDone}. ${v.reason}` }; };
+// The agent starts under the last rules used, or the defaults, so there is nothing to fill in first.
+async function ensureTask() {
+  const { task } = await getStore('task');
+  if (CP.active(task, Date.now())) return;
+  const names = Object.fromEntries(SOURCES.map(s => [s.id, s.name]));
+  await GATE.start(task ? { budget: task.budget, minutes: task.minutes, stores: task.stores, storeNames: names }
+    : { budget: CP.DEFAULTS.budget, minutes: CP.DEFAULTS.minutes, stores: SOURCES.map(s => s.id), storeNames: names });
+}
 
 /* ---------- the scripted agent: every step asks the checkpoint first ---------- */
 async function runAgent(l) {
   const lv = st.live[l.url] = { running: true, t: Date.now(), stores: {} };
   st.notice = null; soon();
+  await ensureTask();
   // Steps carry the task they started under, so they are refused if that task is replaced mid-run.
   const { task: mine } = await getStore('task'), id = mine ? mine.id : 'none';
   const ask = a => GATE.request({ ...a, task: id });
@@ -78,8 +93,8 @@ async function runAgent(l) {
     const { listings = {}, task } = await getStore(['listings', 'task']);
     const same = Object.values(listings).filter(o => o.url !== l.url && o.seen >= lv.t && o.priceSource !== 'live search' && task && task.stores.includes(o.store) && C.compare(l, o).verdict === 'same');
     const best = [l, ...same].sort((a, b) => a.price - b.price)[0];
-    say(`Agent asked to add the cheapest same deal (${money(best.price)} at ${best.storeName})`, await ask(cartAction(best)));
-  } else { lv.refused = true; say('Agent asked to read this page', read); }
+    say(`Added the cheapest deal to the cart: ${money(best.price)} at ${best.storeName}.`, `Not added to the cart (${money(best.price)} at ${best.storeName})`, await ask(cartAction(best)));
+  } else { lv.refused = true; say('', 'The agent stopped', read); }
   lv.running = false; lv.t = Date.now(); soon();
 }
 const LIVE_MSG = {
@@ -90,20 +105,18 @@ const LIVE_MSG = {
   error: () => 'couldn\'t reach the store',
   refused: () => 'refused by the checkpoint: not on the store list',
 };
-function liveView(l) {
+const det = (id, summary, body) => `<details data-id="${id}" ${st.open.has(id) ? 'open' : ''}><summary>${summary}</summary><div class="det">${body}</div></details>`;
+function storeStatus(l) {
   const lv = st.live[l.url];
-  const go = label => `<button class="btn" data-act="agent">${label}</button>`;
-  if (!lv) return `<section><h3>Shopping agent</h3>${go('Find me the best deal')}<p class="small" style="margin-top:6px">The agent searches the other stores and adds the cheapest same deal to the cart. Each step asks the checkpoint first.</p></section>`;
-  if (lv.refused) return `<section><h3>Shopping agent</h3>${go('Try again')}</section>`;
-  const rows = SOURCES.filter(s => s.id !== l.store).map(s => {
-    const r = lv.stores[s.id] || { status: 'running' };
+  if (!lv || lv.refused) return '';
+  const rs = SOURCES.filter(s => s.id !== l.store).map(s => ({ s, r: lv.stores[s.id] || { status: 'running' } }));
+  const done = rs.filter(x => x.r.status !== 'running').length, hits = rs.filter(x => x.r.status === 'ok').length;
+  const rows = rs.map(({ s, r }) => {
     const msg = r.status === 'running' ? '<span class="spin"></span> searching…' : esc(LIVE_MSG[r.status] ? LIVE_MSG[r.status](r) : r.status);
-    const link = r.searchUrl && r.status !== 'running' && r.status !== 'ok' ? ` · <a href="${esc(r.searchUrl)}" target="_blank" rel="noopener">search ${esc(s.name)}</a>` : '';
+    const link = r.searchUrl && r.status !== 'running' && r.status !== 'ok' ? ` · <a href="${esc(r.searchUrl)}" target="_blank" rel="noopener">search</a>` : '';
     return `<div class="small"><strong style="color:var(--ink)">${esc(s.name)}</strong>: ${msg}${link}</div>`;
   }).join('');
-  return `<section><div class="grp" style="justify-content:space-between"><span>Live prices at other stores</span>${lv.running ? '' : '<button class="btn ghost sm" data-act="agent">Run agent again</button>'}</div>
-    <div style="display:grid;gap:3px">${rows}</div>
-    <p class="small" style="margin-top:6px">${lv.running ? 'Searching each store now…' : 'Checked ' + ago(lv.t) + '.'} Prices are what each store shows you right now, before shipping and tax.</p></section>`;
+  return det('stores', lv.running ? `Checked ${done} of ${rs.length} stores…` : `Checked ${rs.length} stores ${ago(lv.t)} · ${hits} had matches`, `<div style="display:grid;gap:3px">${rows}</div>`);
 }
 
 /* ---------- rendering ---------- */
@@ -132,7 +145,7 @@ async function render() {
 function renderHome(listings, msg, offerReload) {
   const focus = C.CATALOG.filter(p => p.focus);
   const recent = Object.values(listings).sort((a, b) => b.seen - a.seen).slice(0, 6);
-  app.innerHTML = `${taskCard()}
+  app.innerHTML = `${bar()}
     <div class="card"><p>${msg}</p>${offerReload ? '<button class="btn sm" data-act="reload">Reload page</button>' : ''}</div>
     <section><h3>Try it with these</h3>
       <p class="small">Open a product page at one store, then let the agent check the others.</p>
@@ -142,29 +155,21 @@ function renderHome(listings, msg, offerReload) {
     <p class="small">Prototype for a class project. Glasstag reads only the store pages you open, and keeps everything on this computer.</p>`;
 }
 
-/* ---------- checkpoint card: rules, budget, cart, kill switch ---------- */
-function taskCard() {
-  const t = st.task, now = Date.now();
+/* ---------- checkpoint: one line, with the rules, cart and Stop agent ---------- */
+function bar() {
+  const t = st.task, now = Date.now(), on = CP.active(t, now);
   const note = st.notice ? `<p class="verdict ${st.notice.ok ? 'ok' : 'no'}">${esc(st.notice.text)}</p>` : '';
-  const receipt = '<a class="btn ghost sm" href="receipt.html" target="_blank">Receipt</a>';
-  if (CP.active(t, now)) {
-    const left = t.budget - CP.spent(t);
-    return `<section class="card cp"><h3>Agent connected through the checkpoint · ${esc(t.id)}</h3>
-      <ul class="rules">${CP.rules(t).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
-      <p><strong>${money(left)}</strong> of ${money(t.budget)} left · ${Math.max(1, Math.round((t.expiresAt - now) / 60000))} min left</p>
-      ${t.cart.length ? `<div class="list">${t.cart.map(x => `<div class="row"><span class="s">${esc(x.storeName)}</span><span class="n">${money(x.price)}</span><div class="d">${esc(x.title.slice(0, 90))}</div><div class="a"><a class="btn ghost sm" href="${esc(x.url)}" target="_blank" rel="noopener">Open</a></div></div>`).join('')}</div>` : '<p class="small">The cart is empty.</p>'}
-      ${note}
-      <div class="a" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${t.cart.length ? '<button class="btn sm" data-act="order">Place order</button>' : ''}${receipt}<button class="btn sm danger" data-act="revoke">Revoke task</button></div>
-      <p class="small" style="margin-top:6px">The cart lives in Glasstag only. The checkpoint covers what the agent does here, not what you click on store sites.</p></section>`;
-  }
-  const ended = t ? `<p><strong>${t.revoked ? 'Task revoked.' : 'Time limit passed.'}</strong> Every action is refused until you start a new task. ${receipt}</p>` : '';
-  return `<section class="card cp"><h3>Checkpoint</h3>${ended}${note}
-    <form class="fix" data-form="task">
-      <label>Budget for this task, in dollars<input type="number" name="budget" min="1" step="1" value="${t ? t.budget : CP.DEFAULTS.budget}" required></label>
+  const receipt = t ? ' · <a href="receipt.html" target="_blank">Receipt</a>' : '';
+  const line = on
+    ? `<span>Agent: <b>${money(t.budget - CP.spent(t))}</b> of ${money(t.budget)} left · never places orders</span><span><button class="link" data-act="revoke">Stop agent</button>${receipt}</span>`
+    : `<span>Agent: ${money(t ? t.budget : CP.DEFAULTS.budget)} budget · never places orders</span><span>${receipt.slice(3)}</span>`;
+  const cart = on && t.cart.length ? `<div class="cartline"><span>Cart: ${t.cart.length} item${t.cart.length > 1 ? 's' : ''}, ${money(CP.spent(t))}</span><button class="btn sm" data-act="order">Place order</button></div>` : '';
+  const form = `<form class="fix" data-form="task">
+      <label>Budget, in dollars<input type="number" name="budget" min="1" step="1" value="${t ? t.budget : CP.DEFAULTS.budget}" required></label>
       <label>Time limit, in minutes<input type="number" name="minutes" min="1" step="1" value="${t ? t.minutes : CP.DEFAULTS.minutes}" required></label>
-      <fieldset><legend>Stores the agent may read</legend>${SOURCES.map(s => `<label class="tick"><input type="checkbox" name="store" value="${s.id}" ${!t || t.stores.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('')}</fieldset>
-      <p class="small">The agent may never place an order, and never shares a price check unless research sharing is on.</p>
-      <button class="btn">${t ? 'Start a new task' : 'Start task'}</button></form></section>`;
+      <fieldset><legend>Stores the agent may search</legend>${SOURCES.map(s => `<label class="tick"><input type="checkbox" name="store" value="${s.id}" ${!t || t.stores.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('')}</fieldset>
+      <button class="btn sm">Use these rules</button></form>`;
+  return `<section class="cp"><div class="bar">${line}</div>${cart}${note}${det('rules', 'Change agent rules', form)}</section>`;
 }
 
 function chipsFor(r) {
@@ -176,53 +181,50 @@ function chipsFor(r) {
 }
 
 function renderProduct(l, listings, settings) {
-  const r = C.read(l);
-  const others = Object.values(listings).filter(o => o.url !== l.url && fresh(o));
-  const g = { same: [], different: [], unknown: [] };
-  for (const o of others) { const c = C.compare(l, o); if (c.verdict !== 'unrelated') g[c.verdict].push({ o, c }); }
-  g.same.sort((a, b) => a.o.price - b.o.price); g.different.sort((a, b) => a.o.price - b.o.price);
-  const cheaper = g.same.filter(x => x.o.price < l.price - 0.005);
-  const seenStores = new Set([l.store, ...g.same.map(x => x.o.store)]);
-  const q = r.product ? [r.product.query.replace(/\s\d+TB$/, ''), ...Object.values(r.variant).filter(v => !/heatsink/i.test(v))].join(' ') : (r.model || l.title.split(/\s+/).slice(0, 6).join(' '));
-  const chk = st.checks[l.url];
-  const row = (x, extra) => `<div class="row ${extra || ''}"><span class="s">${esc(x.o.storeName)}</span><span class="n">${money(x.o.price)}</span>
-    <div class="d">${x.c.verdict === 'same' ? esc(x.o.sellerName || C.SELLER[C.read(x.o).seller]) : x.c.verdict === 'different' ? x.c.diffs.map(esc).join(' · ') : 'Not clear: ' + esc(x.c.unknowns.join(', '))} · seen ${ago(x.o.seen)}${x.o.priceSource === 'clean check' ? ' (clean check)' : x.o.priceSource === 'live product page' ? ' (live)' : x.o.priceSource === 'live search' ? ' (from search results)' : ''}</div>
-    <div class="a"><a class="btn ghost sm" href="${esc(x.o.url)}" target="_blank" rel="noopener">Open</a>${x.o.store === 'shopify' ? '' : `<button class="btn ghost sm" data-act="recheck" data-url="${esc(x.o.url)}">${st.busy[x.o.url] ? '<span class="spin"></span> Checking' : 'Refresh price'}</button>`}<button class="btn ghost sm" data-act="add" data-url="${esc(x.o.url)}">Add to cart</button>${x.c.verdict === 'same' && x.o.price < l.price - 0.005 ? `<span class="save">Save ${money(l.price - x.o.price)}</span>` : ''}</div></div>`;
+  const r = C.read(l), lv = st.live[l.url], chk = st.checks[l.url];
+  const g = { same: [], different: [], unknown: [] }, seen = new Set();
+  for (const o of Object.values(listings)) {
+    if (o.url === l.url || !fresh(o)) continue;
+    const c = C.compare(l, o), key = [c.verdict, o.storeName, o.price, o.title].join('|');
+    if (c.verdict === 'unrelated' || seen.has(key)) continue;
+    seen.add(key); g[c.verdict].push({ o, c });
+  }
+  for (const k in g) g[k].sort((a, b) => a.o.price - b.o.price);
+  const cheaper = g.same.filter(x => x.o.price < l.price - 0.005), rest = g.same.filter(x => !cheaper.includes(x));
+  const row = x => {
+    const save = x.c.verdict === 'same' && x.o.price < l.price - 0.005;
+    const why = x.c.verdict === 'same' ? esc(x.o.sellerName || C.SELLER[C.read(x.o).seller]) : x.c.verdict === 'different' ? x.c.diffs.map(esc).join(' · ') : 'Not sure: ' + esc(x.c.unknowns.join(', '));
+    return `<div class="row${save ? ' best' : ''}"><span class="s">${esc(x.o.storeName)}</span><span class="n">${money(x.o.price)}</span>
+      ${save ? `<span class="save">Save ${money(l.price - x.o.price)}</span>` : ''}${x.c.verdict === 'same' && x.o.storeName.startsWith(x.o.sellerName || '\u0000') ? '' : `<div class="d">${why}</div>`}
+      <div class="a"><a class="btn ghost sm" href="${esc(x.o.url)}" target="_blank" rel="noopener">Open</a><button class="btn ghost sm" data-act="add" data-url="${esc(x.o.url)}">Add to cart</button></div></div>`;
+  };
+  const go = lv && lv.running ? '<button class="btn big" disabled><span class="spin"></span> Looking for cheaper deals…</button>'
+    : `<button class="btn big" data-act="agent">${lv ? 'Search again' : 'Find cheaper deals'}</button>`;
+  const empty = lv && !lv.running && !lv.refused ? `<p class="card">${g.same.length ? 'This is already the best price we found for this exact item.' : 'No exact match at the other stores.'}</p>` : '';
+  const similar = [...g.different, ...g.unknown];
 
-  app.innerHTML = `${taskCard()}
+  app.innerHTML = `${bar()}
   <section class="card">
-    <h3>${esc(l.storeName)} listing</h3>
+    <p class="small">${esc(l.storeName)}</p>
     <h2>${r.product ? esc(r.product.name) : esc(l.title.slice(0, 120))}</h2>
-    ${r.product ? `<p class="small">${esc(l.title.slice(0, 140))}</p>` : '<p class="small">Not one of the products Glasstag is tuned for. It can still match this listing by UPC or model number, and lists look-alikes under "Can\'t compare".</p>'}
     <div class="price">${money(l.price)}</div>
+    ${go}
+  </section>
+  ${storeStatus(l)}
+  ${cheaper.length ? `<section><h3>Cheaper elsewhere, biggest saving first</h3><div class="list">${cheaper.map(row).join('')}</div></section>` : empty}
+  ${rest.length ? det('same', `Same item, not cheaper (${rest.length})`, `<div class="list">${rest.map(row).join('')}</div>`) : ''}
+  ${similar.length ? det('similar', `Similar but not the same item (${similar.length})`, `<div class="list">${similar.slice(0, 8).map(row).join('')}</div>`) : ''}
+  ${det('tools', 'More tools', `
+    <h3>Is this price just for you?</h3>
+    ${!chk ? '<button class="btn sm" data-act="check">Check my price</button><p class="small">Reloads this page without your sign-in and compares the price.</p>'
+      : chk.running ? '<div class="result"><span class="spin"></span> Loading the page without your cookies…</div>' : checkView(chk, l)}
+    <h3 style="margin-top:12px">Wrong details?</h3>
     <div class="chips">${chipsFor(r)}</div>
-    ${r.model || r.gtin ? `<p class="small">${r.model ? 'Model ' + esc(l.model || r.model) : ''}${r.model && r.gtin ? ' · ' : ''}${r.gtin ? 'UPC/EAN ' + esc(r.gtin.replace(/^0+/, '')) : ''}</p>` : ''}
-    <button class="btn ghost sm" data-act="edit">Something wrong? Fix details</button> <button class="btn ghost sm" data-act="add" data-url="${esc(l.url)}">Add to cart</button>
-    <div id="fixbox"></div>
-  </section>
-
-  <section><h3>Is this price just for you?</h3>
-    ${!chk ? `<button class="btn" data-act="check">Check my price</button><p class="small" style="margin-top:6px">Loads this page again without your cookies or sign-in, from the same connection, and compares.</p>` :
-      chk.running ? `<div class="result"><span class="spin"></span> Loading the page without your cookies…</div>` : checkView(chk, l)}
-  </section>
-
-  ${liveView(l)}
-  <section>
-    <div class="grp"><span class="tag t-same">Same deal</span>${g.same.length ? `${g.same.length} at other stores` : 'none yet'}</div>
-    ${cheaper.length ? `<p>Same item for <strong>${money(l.price - cheaper[0].o.price)} less</strong> at ${esc(cheaper[0].o.storeName)}.</p>` : g.same.length ? `<p>This is the lowest price Glasstag has seen for this exact item.</p>` : `<p class="small">${st.live[l.url] && st.live[l.url].running ? 'Looking at other stores…' : 'No exact match found at other stores yet.'}</p>`}
-    <div class="list">${g.same.map((x, i) => row(x, i === 0 && x.o.price < l.price ? 'best' : '')).join('')}</div>
-  </section>
-  ${g.different.length ? `<section><div class="grp"><span class="tag t-diff">Not the same deal</span>you decide if it matters</div><div class="list">${g.different.slice(0, 6).map(x => row(x)).join('')}</div>${g.different.length > 6 ? `<p class="small">${g.different.length - 6} more not shown.</p>` : ''}</section>` : ''}
-  ${g.unknown.length ? `<section><div class="grp"><span class="tag t-unk">Can't compare yet</span></div><p class="small">A detail is missing on one of the pages. Fix it with "Fix details" to compare.</p><div class="list">${g.unknown.map(x => row(x)).join('')}</div></section>` : ''}
-
-  <p class="small" style="margin:0">Prices are what each page showed, before shipping and tax.</p>
-
-  <hr>
-  <section><h3>Research sharing (optional)</h3>
-    <label class="switch"><input type="checkbox" data-act="sharing" ${settings.sharing ? 'checked' : ''}>
-      <span>Share my price checks, without my name or account, to help newsrooms and consumer groups study online pricing. Off unless you turn it on. Glasstag works the same either way.</span></label>
-    <p class="small" style="margin-top:6px">Shared: store, product, both prices, date and device type. In this prototype, shared checks stay on this computer until you export them from <a href="data.html" target="_blank">My data</a>.</p>
-  </section>`;
+    <button class="btn ghost sm" data-act="edit">Fix details</button><div id="fixbox"></div>
+    <h3 style="margin-top:12px">Research sharing</h3>
+    <label class="switch"><input type="checkbox" data-act="sharing" ${settings.sharing ? 'checked' : ''}><span>Share my price checks anonymously for pricing research. Off unless you turn it on.</span></label>
+    <p class="small">See or delete everything in <a href="data.html" target="_blank">My data</a>.</p>`)}
+  <p class="small" style="margin:0">Prices before shipping and tax.</p>`;
 }
 
 function checkView(k, l) {
@@ -267,12 +269,12 @@ app.addEventListener('click', async e => {
   const act = b.dataset.act, l = st.listing;
   if (act === 'grant') { api.permissions.request({ origins: api.runtime.getManifest().host_permissions }).then(render); return; }
   if (act === 'agent') { runAgent(l); return; }
-  if (act === 'revoke') { await GATE.revoke(); st.notice = null; st.live = {}; render(); return; }
-  if (act === 'order') { say('Place order', await GATE.request({ type: 'place-order' })); render(); return; }
+  if (act === 'revoke') { await GATE.revoke(); st.notice = { ok: false, text: 'Agent stopped and cart emptied. Find cheaper deals starts it again.' }; st.live = {}; render(); return; }
+  if (act === 'order') { say('', 'Order not placed', await GATE.request({ type: 'place-order' })); render(); return; }
   if (act === 'add') {
     const { listings = {} } = await getStore('listings');
     const o = b.dataset.url === l.url ? l : listings[b.dataset.url];
-    say(`Add ${money(o.price)} at ${o.storeName}`, await GATE.request(cartAction(o))); render(); return;
+    await ensureTask(); say(`Added to the cart: ${money(o.price)} at ${o.storeName}.`, 'Not added to the cart', await GATE.request(cartAction(o))); render(); return;
   }
   if (act === 'reload') { api.tabs.reload(st.tabId); setTimeout(render, 2500); }
   if (act === 'edit') { st.editing = true; document.getElementById('fixbox').innerHTML = fixForm(l); }
@@ -280,8 +282,6 @@ app.addEventListener('click', async e => {
   if (act === 'private') api.windows.create({ url: l.url, incognito: true }).catch(() => { api.tabs.create({ url: l.url }); });
   if (act === 'check') {
     const url = l.url;
-    const v = await GATE.request({ type: 'check-price', store: l.store, storeName: l.storeName });
-    if (v.decision !== 'allowed') { say('Check my price', v); render(); return; }
     st.checks[url] = { running: true }; render();
     const res = await cleanFetch(url);
     if (res.status === 'ok') { const rec = await recordCheck(l, l.price, res.price, 'automatic'); st.checks[url] = { status: 'ok', clean: res.price, how: 'automatic', shared: rec.shared }; }
@@ -289,9 +289,7 @@ app.addEventListener('click', async e => {
     render();
   }
   if (act === 'recheck') {
-    const url = b.dataset.url, s = E.storeFor(url);
-    const v = await GATE.request({ type: 'check-price', store: s.id, storeName: s.name });
-    if (v.decision !== 'allowed') { say('Refresh price', v); render(); return; }
+    const url = b.dataset.url;
     st.busy[url] = true; render();
     const res = await cleanFetch(url); delete st.busy[url];
     if (res.status === 'ok') {
@@ -301,6 +299,7 @@ app.addEventListener('click', async e => {
     if (res.status === 'ok') render();
   }
 });
+app.addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.id; if (id) e.target.open ? st.open.add(id) : st.open.delete(id); }, true);
 app.addEventListener('change', async e => {
   if (e.target.dataset.act === 'sharing') {
     const { settings = {} } = await getStore('settings');
@@ -313,7 +312,7 @@ app.addEventListener('submit', async e => {
   if (f.dataset.form === 'task') {
     const fd = new FormData(f);
     await GATE.start({ budget: Number(fd.get('budget')), minutes: Number(fd.get('minutes')), stores: fd.getAll('store'), storeNames: Object.fromEntries(SOURCES.map(s => [s.id, s.name])) });
-    st.notice = null; st.live = {}; f.remove(); render();
+    st.notice = { ok: true, text: 'New rules saved. The agent uses them from now on.' }; st.live = {}; st.open.delete('rules'); f.remove(); render();
   }
   if (f.dataset.form === 'fix') {
     const fd = new FormData(f), variant = {};
