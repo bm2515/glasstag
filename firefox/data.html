@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glasstag: my data and research view</title>
+<link rel="stylesheet" href="panel.css">
+<style>
+main{max-width:1000px;margin:0 auto;padding:24px 18px}
+h1{font-size:28px;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.r,th.r{text-align:right;white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.kpi{background:var(--zone);border-radius:10px;padding:12px}.kpi b{font-size:26px;display:block}
+.scroll{overflow-x:auto}
+.bar{display:grid;grid-template-columns:7em minmax(0,1fr) 7em;gap:10px;align-items:center;margin:6px 0;font-size:14px}
+.bar .track{background:var(--zone);border-radius:4px;height:16px}.bar i{display:block;height:16px;border-radius:4px;background:var(--cobalt)}
+</style>
+</head>
+<body>
+<header class="top"><span class="logo"><svg width="20" height="20" viewBox="0 0 26 26" aria-hidden="true"><path d="M3 4h10l10 10-9 9L4 13z" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><circle cx="9" cy="9" r="2.2" fill="#fff"/></svg> Glasstag</span><span class="small" style="color:#dfe6ff">My data &amp; research view</span></header>
+<main id="app"></main>
+<script src="extract.js"></script>
+<script src="data.js"></script>
+</body>
+</html>
