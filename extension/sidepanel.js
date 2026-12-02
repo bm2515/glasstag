@@ -184,7 +184,7 @@ function renderProduct(l, listings, settings) {
   const g = { same: [], different: [], unknown: [] }, seen = new Set();
   for (const o of Object.values(listings)) {
     if (o.url === l.url || !fresh(o)) continue;
-    const c = C.compare(l, o), key = [c.verdict, o.storeName, o.price, o.title].join('|');
+    const c = C.compare(l, o), key = [c.verdict, o.storeName, o.sellerName, o.price, o.title].join('|');
     if (c.verdict === 'unrelated' || seen.has(key)) continue;
     seen.add(key); g[c.verdict].push({ o, c });
   }
@@ -310,8 +310,9 @@ app.addEventListener('submit', async e => {
   const f = e.target, l = st.listing;
   if (f.dataset.form === 'task') {
     const fd = new FormData(f);
-    await GATE.start({ budget: Number(fd.get('budget')), minutes: Number(fd.get('minutes')), stores: fd.getAll('store'), storeNames: Object.fromEntries(SOURCES.map(s => [s.id, s.name])) });
-    st.notice = { ok: true, text: 'New rules saved. The agent uses them from now on.' }; st.live = {}; st.open.delete('rules'); f.remove(); render();
+    const rules = { budget: Number(fd.get('budget')), minutes: Number(fd.get('minutes')), stores: fd.getAll('store'), storeNames: Object.fromEntries(SOURCES.map(s => [s.id, s.name])) };
+    if (!await GATE.setRules(rules)) await GATE.start(rules);
+    st.notice = { ok: true, text: 'New rules saved. The agent uses them from now on.' }; st.open.delete('rules'); f.remove(); render();
   }
   if (f.dataset.form === 'fix') {
     const fd = new FormData(f), variant = {};

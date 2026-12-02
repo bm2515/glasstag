@@ -34,6 +34,14 @@
     await append(task, 'Start task: ' + CP.rules(task).join(' '), { decision: 'allowed', reason: 'Started by you.' });
     await save(task);
   });
+  const setRules = opts => inTurn(async () => {
+    const { task } = await load(), now = Date.now();
+    if (!CP.active(task, now)) return false;
+    Object.assign(task, { budget: opts.budget, minutes: opts.minutes, stores: opts.stores, storeNames: opts.storeNames, expiresAt: now + opts.minutes * 60000 });
+    await append(task, 'Change rules: ' + CP.rules(task).join(' '), { decision: 'allowed', reason: 'Changed by you.' });
+    await save(task);
+    return true;
+  });
   const revoke = () => inTurn(async () => {
     const { task } = await load();
     if (!task || task.revoked) return;
@@ -43,5 +51,5 @@
   });
   const clear = () => inTurn(() => api.storage.local.remove('task'));
 
-  G.GT_GATE = { request, allowed, start, revoke, clear };
+  G.GT_GATE = { request, allowed, start, setRules, revoke, clear };
 })(typeof window !== 'undefined' ? window : globalThis);
