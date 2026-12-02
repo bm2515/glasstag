@@ -12,6 +12,8 @@
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), TIMEOUT);
     try {
       const r = await fetch(url, { credentials: 'include', cache: 'no-store', redirect: 'follow', signal: ctl.signal });
+      const from = E.storeFor(url), to = E.storeFor(r.url || url);
+      if (from && (!to || to.id !== from.id)) throw new Error('Redirected away from ' + from.name);
       const html = await r.text();
       return { status: r.status, url: r.url || url, doc: new DOMParser().parseFromString(html, 'text/html') };
     } finally { clearTimeout(timer); }
