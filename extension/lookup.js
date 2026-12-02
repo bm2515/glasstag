@@ -105,6 +105,7 @@
   /* ---------- Shopify Catalog: one more source, many independent merchants ---------- */
   const SHOPIFY = { id: 'shopify', name: 'Shopify stores', search: q => `https://shop.app/search/results?query=${encodeURIComponent(q)}` };
   const SOURCES = [...E.STORES, SHOPIFY];
+  const untracked = u => { try { const x = new URL(u); [...x.searchParams.keys()].filter(k => k === '_gsid' || k.startsWith('utm_')).forEach(k => x.searchParams.delete(k)); return x.href; } catch (e) { return u; } };
   async function shopifySearch(query) {
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), TIMEOUT);
     try {
@@ -117,8 +118,8 @@
       const products = (await r.json()).result.structuredContent.products;
       const used = v => (v.condition || []).some(c => c !== 'new');
       return { status: 'ok', items: products.flatMap(p => p.variants.map(v => ({ p, v }))).filter(({ v }) => v.price.currency === 'USD').map(({ p, v }) => ({
-        url: v.url, store: 'shopify', storeName: v.seller.name + ' (Shopify)', title: [p.title, ...(v.options || []).map(o => o.label)].join(' ').slice(0, 300), price: v.price.amount / 100, currency: 'USD', isProduct: true,
-        condition: E.condFromText(p.title) || (used(v) ? 'Used' : 'New'), sellerName: v.seller.name, sellerType: 'thirdparty', model: '', gtin: '', priceSource: 'Shopify Catalog', seen: Date.now() })) };
+        url: untracked(v.url), store: 'shopify', storeName: v.seller.name + ' (Shopify)', title: [p.title, ...(v.options || []).map(o => o.label)].join(' ').slice(0, 300), price: v.price.amount / 100, currency: 'USD', isProduct: true,
+        condition: E.condFromText(p.title) || (used(v) ? 'Used' : 'New'), sellerName: v.seller.name, sellerType: 'thirdparty', model: '', gtin: '', priceSource: 'Shopify Catalog', seen: Date.now() })).filter((x, i, all) => all.findIndex(y => y.url === x.url) === i) };
     } finally { clearTimeout(timer); }
   }
   async function lookShopify(cur, query, onUpdate) {
