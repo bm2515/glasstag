@@ -34,12 +34,12 @@
       axes: { color: { Graphite: [/graphite/], 'Pale Gray': [/pale gr[ae]y/], Black: [/\bblack\b/] }, edition: { dflt: 'Standard', 'For Mac': [/for mac\b/] } } },
     { id: 'stanley-quencher', family: 'stanley-quencher', name: 'Stanley Quencher H2.0 Tumbler', focus: true, query: 'Stanley Quencher H2.0 40 oz',
       find: [/stanley.{0,40}quencher/, /quencher h2\.?0/],
-      axes: { lid: { dflt: 'FlowState', ProTour: [/pro ?tour/, /flip ?straw/] }, size: { '40 oz': [/\b40\s?(oz|ounce)/], '30 oz': [/\b30\s?(oz|ounce)/], '20 oz': [/\b20\s?(oz|ounce)/], '14 oz': [/\b14\s?(oz|ounce)/], '64 oz': [/\b64\s?(oz|ounce)/] },
+      axes: { lid: { dflt: 'FlowState', ProTour: [/pro[- ]?tour/, /flip[- ]?straw/] }, size: { '40 oz': [/\b40\s?(oz|ounce)/], '30 oz': [/\b30\s?(oz|ounce)/], '20 oz': [/\b20\s?(oz|ounce)/], '14 oz': [/\b14\s?(oz|ounce)/], '64 oz': [/\b64\s?(oz|ounce)/] },
         color: Object.fromEntries(['Black', 'Charcoal', 'Cream', 'Frost', 'Rose Quartz', 'Fog', 'Ash', 'Lilac', 'Azure', 'Stone', 'Plum', 'Shale'].map(c => [c, [new RegExp('\\b' + c.toLowerCase() + '\\b')]])) } },
   ];
 
   // Accessories that mention the product ("Case for Sony WH-1000XM6") are not the product.
-  const ACCESSORY = [/\b(case|cover|ear ?pads?|cushions?|replacement|skin|protector|stand|holder|hanger|strap|ear ?tips|cable|charger|adapter)\s+(for|compatible)\b/,
+  const ACCESSORY = [/\b(case|cover|ear ?pads?|cushions?|replacement|skin|protector|stand|holder|hanger|strap|ear ?tips|cable|charger|adapter|lids?|straws?|boot|sleeve|handle|pitcher|blades?|cups?)\s+(for|compatible)\b/,
     /\bcompatible with\b/, /^\s*(hard |protective |travel |carrying )?(case|cover|ear ?pads?|cushions?|skin|stand|holder)\b/];
   function identify(text) {
     const t = norm(text);
